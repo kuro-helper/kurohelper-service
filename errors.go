@@ -11,6 +11,8 @@ var (
 	ErrRateLimit = errors.New("rate limit: rate limit, quota exhausted")
 	// cache lost or expired
 	ErrCacheLost = errors.New("cache: cache lost or expired")
+	// Completion dates must not exceed the current time plus one calendar day.
+	ErrDateExceedsTomorrow = errors.New("time: date exceeds tomorrow")
 
 	// trying to use bangumi character list search
 	ErrBangumiCharacterListSearchNotSupported = errors.New("bangumi: character list search is not currently supported")

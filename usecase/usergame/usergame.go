@@ -1,9 +1,9 @@
 package usergame
 
 import (
+	"errors"
 	"kurohelperservice"
 	"kurohelperservice/db"
-	"kurohelperservice/provider/erogs"
 	"regexp"
 	"strconv"
 	"strings"
@@ -20,7 +20,7 @@ type DiscordUser struct {
 var erogsGameIDPattern = regexp.MustCompile(`^e\d+$`)
 
 // AddInWish preserves existing play status and other user-game fields.
-func AddInWish(database *gorm.DB, user DiscordUser, game erogs.Game) error {
+func AddInWish(database *gorm.DB, user DiscordUser, game db.GameErogs) error {
 	return database.Transaction(func(tx *gorm.DB) error {
 		userID, err := prepareRecord(tx, user, game)
 		if err != nil {
@@ -39,7 +39,7 @@ func ValidateCompletionDate(completedAt *time.Time, now time.Time) error {
 }
 
 // AddHasPlayed preserves wishlist membership and other user-game fields.
-func AddHasPlayed(database *gorm.DB, user DiscordUser, game erogs.Game, completedAt *time.Time) error {
+func AddHasPlayed(database *gorm.DB, user DiscordUser, game db.GameErogs, completedAt *time.Time) error {
 	if err := ValidateCompletionDate(completedAt, time.Now()); err != nil {
 		return err
 	}
@@ -52,34 +52,45 @@ func AddHasPlayed(database *gorm.DB, user DiscordUser, game erogs.Game, complete
 	})
 }
 
-func FindGame(keyword string) (*erogs.Game, error) {
-	return findGame(keyword, erogs.SearchGameByID, erogs.SearchGameByKeyword, kurohelperservice.ZhTwToJp)
-}
-
-func findGame(keyword string, byID func(int) (*erogs.Game, error), byKeyword func([]string) (*erogs.Game, error), translate func(string) string) (*erogs.Game, error) {
-	var game *erogs.Game
-	var err error
+func FindGame(keyword string) (*db.GameErogs, error) {
+	var game db.GameErogs
 	if erogsGameIDPattern.MatchString(keyword) {
-		id, parseErr := strconv.Atoi(keyword[1:])
-		if parseErr != nil {
-			return nil, parseErr
+		id, err := strconv.Atoi(keyword[1:])
+		if err != nil {
+			return nil, err
 		}
-		game, err = byID(id)
+		game, err = db.GetGameErogsByID(db.Dbs.Preload("BrandErogs"), id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, kurohelperservice.ErrSearchNoContent
+		}
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		game, err = byKeyword([]string{keyword, translate(keyword)})
+		for _, name := range []string{keyword, kurohelperservice.ZhTwToJp(keyword)} {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			pattern := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(name)
+			games, err := db.SearchGameErogsByName(db.Dbs.Preload("BrandErogs"), "%"+pattern+"%", 1)
+			if err != nil {
+				return nil, err
+			}
+			if len(games) > 0 {
+				game = games[0]
+				break
+			}
+		}
+		if game.ID == 0 {
+			return nil, kurohelperservice.ErrSearchNoContent
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	if game == nil {
-		return nil, kurohelperservice.ErrSearchNoContent
-	}
-	return game, nil
+	return &game, nil
 }
 
 // prepareRecord uses the caller's transaction so preparation and the final update
 // either commit together or roll back together.
-func prepareRecord(tx *gorm.DB, user DiscordUser, game erogs.Game) (int, error) {
+func prepareRecord(tx *gorm.DB, user DiscordUser, game db.GameErogs) (int, error) {
 	if strings.TrimSpace(user.ID) == "" || strings.TrimSpace(user.Name) == "" {
 		return 0, db.ErrParameterNotFound
 	}
@@ -93,22 +104,12 @@ func prepareRecord(tx *gorm.DB, user DiscordUser, game erogs.Game) (int, error) 
 		return 0, err
 	}
 
-	// 2. 確保 Brand 存在
-	// 新增欄位資料先用預設值
-	if _, err := db.EnsureBrandErogs(tx, game.BrandID, game.BrandName, false, 0); err != nil {
-		return 0, err
-	}
-	image := ""
-	if strings.TrimSpace(game.DMM) != "" {
-		image = erogs.MakeDMMImageURL(game.DMM)
-	}
-
-	// 3. 確保 Game 存在
-	if _, err := db.EnsureGameErogs(tx, game.ID, game.Gamename, image, game.BrandID, game.Model); err != nil {
+	// 確認使用者操作期間遊戲仍存在。
+	if _, err := db.GetGameErogsByID(tx, game.ID); err != nil {
 		return 0, err
 	}
 
-	// 4. 先確保有空殼資料，再更新願望清單標記
+	// 確保使用者遊戲資料存在，再由呼叫端更新。
 	if err := db.EnsureUserGame(tx, record.ID, game.ID); err != nil {
 		return 0, err
 	}

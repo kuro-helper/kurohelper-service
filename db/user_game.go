@@ -138,6 +138,18 @@ func GetUserGameByUserID(db *gorm.DB, userID int) ([]UserGame, error) {
 	return userGames, nil
 }
 
+func GetUserGameCommentsByGameErogsID(db *gorm.DB, gameErogsID int) ([]UserGame, error) {
+	if gameErogsID <= 0 {
+		return nil, ErrParameterNotFound
+	}
+	var games []UserGame
+	err := db.Preload("User").
+		Where("game_erogs_id = ?", gameErogsID).
+		Order("updated_at DESC, user_id ASC").
+		Find(&games).Error
+	return games, err
+}
+
 func GetUserGameByUserAndGameErogsID(db *gorm.DB, userID, gameErogsID int) (UserGame, error) {
 	var result UserGame
 

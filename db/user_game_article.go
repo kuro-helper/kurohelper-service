@@ -80,6 +80,13 @@ func GetUserGameArticlesByGameErogsID(db *gorm.DB, gameErogsID int) ([]UserGameA
 	return articles, err
 }
 
+func GetUserGameArticlesByUserAndGameErogsID(db *gorm.DB, userID, gameErogsID int) ([]UserGameArticle, error) {
+	if userID <= 0 || gameErogsID <= 0 {
+		return nil, ErrParameterNotFound
+	}
+	return GetUserGameArticlesByUserID(db.Where("game_erogs_id = ?", gameErogsID), userID)
+}
+
 func UpdateUserGameArticle(db *gorm.DB, userID, gameErogsID int, title, content string) error {
 	res := db.Model(&UserGameArticle{}).
 		Where("user_id = ? AND game_erogs_id = ?", userID, gameErogsID).
